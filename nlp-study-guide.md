@@ -1,6 +1,39 @@
 # Comprehensive Study Guide: NLP Fundamentals
 ## From Tokens to Transformers
 
+## Table of Contents
+
+1. [The Fundamental Challenge](#1-the-fundamental-challenge)
+2. [Tokenization: Breaking Down Text](#2-tokenization-breaking-down-text)
+   - 2.1 [Why Tokenize?](#21-why-tokenize)
+   - 2.2 [Tokenization Approaches](#22-tokenization-approaches)
+   - 2.3 [Modern Approach: Subword Tokenization](#23-modern-approach-subword-tokenization)
+3. [From Tokens to Meaning: Embeddings](#3-from-tokens-to-meaning-embeddings)
+   - 3.1 [The Token ID Problem](#31-the-token-id-problem)
+   - 3.2 [Word Embeddings: The Solution](#32-word-embeddings-the-solution)
+   - 3.3 [Learning Embeddings: The Distributional Hypothesis](#33-learning-embeddings-the-distributional-hypothesis)
+4. [The Context Problem & Solution](#4-the-context-problem--solution)
+   - 4.1 [Static Embedding Limitations](#41-static-embedding-limitations)
+   - 4.2 [Contextual Embeddings via Self-Attention](#42-contextual-embeddings-via-self-attention)
+   - 4.3 [Multi-Head Attention](#43-multi-head-attention)
+5. [Positional Encodings: Preserving Order](#5-positional-encodings-preserving-order)
+   - 5.1 [The Position Problem](#51-the-position-problem)
+   - 5.2 [Solution: Add Position Information](#52-solution-add-position-information)
+   - 5.3 [Sine/Cosine Encodings](#53-sinecosine-encodings)
+6. [Complete Pipeline Example](#6-complete-pipeline-example)
+7. [Applications Enabled](#7-applications-enabled)
+   - 7.1 [Question Answering](#71-question-answering)
+   - 7.2 [Translation](#72-translation)
+   - 7.3 [Text Generation](#73-text-generation)
+   - 7.4 [Coreference Resolution](#74-coreference-resolution)
+8. [Advanced Topics: Beyond Basic Positional Encodings](#8-advanced-topics-beyond-basic-positional-encodings)
+   - 8.1 [Limitations of Additive Positional Encodings](#81-limitations-of-additive-positional-encodings)
+   - 8.2 [Rotary Position Embeddings (RoPE)](#82-rotary-position-embeddings-rope)
+   - 8.3 [Other Modern Approaches](#83-other-modern-approaches)
+9. [Key Takeaways](#9-key-takeaways)
+10. [Study Tips](#10-study-tips)
+11. [Quick Reference Formulas](#11-quick-reference-formulas)
+
 ---
 
 ## 1. The Fundamental Challenge
@@ -147,12 +180,37 @@ PE(pos, 2i) = sin(pos/10000^(2i/d))
 PE(pos, 2i+1) = cos(pos/10000^(2i/d))
 ```
 
+**Understanding 'd' in the Formula**:
+- **d** = dimension of embeddings (512, 768, 1024, etc.)
+- **Critical role**: Normalizes frequency range across different model sizes
+
+**Without 'd' normalization** (just 10000^i):
+- d=256: frequencies range 1 → 10000^128 (impossibly large!)
+- d=512: frequencies range 1 → 10000^256 (astronomical!)
+
+**With 'd' normalization** (10000^(2i/d)):
+- d=256: frequencies range 1 → 10000 ✓
+- d=512: frequencies range 1 → 10000 ✓
+- d=1024: frequencies range 1 → 10000 ✓
+
+**Frequency Distribution Example** (d=768):
+- i=0: 10000^(0/768) = 1 (changes every position)
+- i=192: 10000^(384/768) = 10000^0.5 = 100 (changes every ~100 positions)
+- i=384: 10000^(768/768) = 10000 (barely changes across sequence)
+
+**Why Base 10000?**
+- Determines maximum sequence length
+- Base 100 → repeats every ~100 tokens
+- Base 10000 → unique positions up to ~10,000 tokens
+- Prevents positional patterns from repeating in typical sequences
+
 **Why Sine/Cosine?**
 1. Periodic functions create patterns
 2. Relative positions can be learned: PE(pos+k) = f(PE(pos))
 3. Multiple frequencies capture different scales:
-   - High freq (i=0): Local patterns
-   - Low freq (i=large): Long-range dependencies
+   - High freq (i=0): Local patterns (adjacent words)
+   - Medium freq (i=d/4): Sentence-level patterns
+   - Low freq (i=d/2): Document-level patterns
 
 ---
 
@@ -203,7 +261,78 @@ PE(pos, 2i+1) = cos(pos/10000^(2i/d))
 
 ---
 
-## 8. Key Takeaways
+## 8. Advanced Topics: Beyond Basic Positional Encodings
+
+### 8.1 Limitations of Additive Positional Encodings
+
+**The Cross-Term Problem**:
+
+When computing attention with additive encodings:
+```
+(word1_emb + pos1) · (word2_emb + pos2)
+= word1_emb·word2_emb   ✓ (semantic similarity)
++ word1_emb·pos2        ❌ (meaningless cross-term)
++ pos1·word2_emb        ❌ (meaningless cross-term)  
++ pos1·pos2             ✓ (position relationship)
+```
+
+**Problem**: Cross-terms mix semantic meaning with arbitrary positions, creating unwanted interactions.
+
+### 8.2 Rotary Position Embeddings (RoPE)
+
+**Core Idea**: Instead of adding position information, rotate embeddings in vector space based on position.
+
+**How it Works**:
+1. Each position corresponds to a rotation angle
+2. Word embeddings are rotated by position-dependent angles
+3. Relative positions captured by relative rotation angles
+
+**Example in 2D**:
+```
+"cat" original: [0.8, 0.6]
+Position 2 (rotate by 2θ): [0.2, 0.98]
+Position 5 (rotate by 5θ): [-0.3, 0.95]
+```
+
+**Key Advantages**:
+
+1. **Translation Invariance**: 
+   - "cat" and "sat" 1 position apart
+   - Relative rotation = θ regardless of absolute positions
+   - Pattern preserved whether at positions 2,3 or 102,103
+
+2. **Clean Attention Computation**:
+   ```
+   Attention = |vec1| × |vec2| × cos(semantic_angle + position_difference)
+   ```
+   - No meaningless cross-terms
+   - Semantic and positional aspects cleanly combined
+
+3. **Extrapolation**:
+   - Can handle sequences longer than training
+   - Rotation patterns naturally extend
+
+**Comparison**:
+
+| Aspect | Additive PE | RoPE |
+|--------|-------------|------|
+| Implementation | embedding + position | rotate(embedding, position) |
+| Cross-terms | Yes (problematic) | No (clean) |
+| Translation invariant | No | Yes |
+| Long sequences | Limited by base | Better extrapolation |
+| Computational cost | Simple addition | Rotation operations |
+
+### 8.3 Other Modern Approaches
+
+- **Learned Positional Embeddings**: Train position vectors as parameters
+- **Relative Position Bias**: Add bias terms based on relative positions
+- **ALiBi**: Linear bias based on distance between positions
+
+Each addresses specific limitations of the original sine/cosine approach while maintaining the core goal: helping models understand word order and relationships.
+
+---
+
+## 9. Key Takeaways
 
 1. **Tokenization** breaks text into processable subword units
 2. **Static embeddings** capture basic word meanings as vectors
@@ -214,17 +343,32 @@ PE(pos, 2i+1) = cos(pos/10000^(2i/d))
 
 ---
 
-## 9. Study Tips
+## 9. Key Takeaways
+
+1. **Tokenization** breaks text into processable subword units
+2. **Static embeddings** capture basic word meanings as vectors
+3. **Self-attention** creates context-specific embeddings
+4. **Multi-head attention** captures multiple relationship types
+5. **Positional encodings** preserve word order information
+6. **The 'd' parameter** normalizes frequency ranges across model sizes
+7. **Base 10000** enables encoding of long sequences without repetition
+8. **RoPE** solves cross-term problems through rotation instead of addition
+9. **Together**: These components enable transformers to understand and generate human-like text
+
+---
+
+## 10. Study Tips
 
 1. **Understand the progression**: Tokens → IDs → Static → Contextual
 2. **Focus on the "why"**: Each component solves a specific limitation
 3. **Practice examples**: Work through sentences manually
 4. **Visualize**: Draw attention patterns for simple sentences
 5. **Connect concepts**: See how each builds on the previous
+6. **Trace improvements**: Understand how RoPE improves on additive PE
 
 ---
 
-## 10. Quick Reference Formulas
+## 11. Quick Reference Formulas
 
 **Attention Score**:
 ```
